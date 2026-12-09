@@ -51,7 +51,7 @@ class APIEmbedder:
     """Any OpenAI-compatible /embeddings endpoint (OpenAI, and the compatible modes of DashScope and
     Gemini; check each provider's docs for its base URL and limits). Stdlib only. The API key is read
     from an environment variable and never stored. `settings`: extra request fields that change the
-    vectors (for example a task type); they are stored in the metadata and checked at load time."""
+    vectors (for example a task type); they are recorded in the adapter metadata."""
 
     META_KEYS = ("provider", "model", "dims", "dtype", "instruction", "settings")
 
@@ -89,7 +89,8 @@ class APIEmbedder:
                     raise
             time.sleep(2 ** attempt)
         vecs = np.array([d["embedding"] for d in sorted(data, key=lambda d: d["index"])], dtype=np.float32)
-        assert vecs.shape == (len(texts), self.dims), f"got {vecs.shape}, expected ({len(texts)}, {self.dims})"
+        if vecs.shape != (len(texts), self.dims):
+            raise ValueError(f"got {vecs.shape}, expected ({len(texts)}, {self.dims})")
         return vecs
 
 
@@ -158,6 +159,8 @@ class EddyTextEncoder:
 
     def __call__(self, texts):
         import torch
+        if isinstance(texts, str):
+            texts = [texts]
         out = torch.zeros(len(texts), 1, 4096, dtype=self.dtype, device=self.device)
         todo = [t for t in dict.fromkeys(texts) if t.strip() and t not in self.cache]
         if todo:  # empty prompts are never sent: classifier-free guidance needs an exact zero
@@ -177,9 +180,13 @@ class EddyTextEncoder:
             self.cache.popitem(last=False)
         return out, [1] * len(texts)
 
-    def to(self, device):
-        self.model.to(device)
-        self.device = device
+    def to(self, device=None, dtype=None):
+        import torch
+        if device is not None:
+            self.model.to(device)
+            self.device = device
+        if dtype is not None:
+            self.dtype = getattr(torch, dtype) if isinstance(dtype, str) else dtype
         self.cache.clear()
         return self
 

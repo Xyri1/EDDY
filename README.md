@@ -5,7 +5,7 @@
 
 Run NVIDIA's [ARDY](https://github.com/nv-tlabs/ardy) text-to-motion model without loading its 8B LLM2Vec text encoder. EDDY maps Qwen3-Embedding-8B embeddings into the vector space ARDY expects, so you can get text embeddings from an API and generate motion locally.
 
-The adapter is a single linear map, trained with ridge regression on about 112,000 caption pairs. It is about 67 MB. With the embedding model off the GPU, ARDY and EDDY peaked at **0.96 GiB of PyTorch-allocated VRAM** in our batch-size-one evaluation. CUDA overhead and reserved memory are additional. See the [technical report](docs/report.md#end-to-end-and-hosted-qwen) for the measured setup.
+The adapter is a residual MLP (linear skip plus a 2048-hidden-unit GELU residual block, 33.6M parameters), trained on about 132,000 caption pairs. It is about 134 MB. With the embedding model off the GPU, ARDY and an earlier 67 MB linear adapter peaked at **0.96 GiB of PyTorch-allocated VRAM** in our batch-size-one evaluation. CUDA overhead and reserved memory are additional. See the [technical report](docs/report.md#end-to-end-and-hosted-qwen) for the measured setup.
 
 **Built with Meta Llama 3.** The released model is [Llama-3-EDDY-Qwen3-Embedding-8B](https://huggingface.co/GhoXtie/Llama-3-EDDY-Qwen3-Embedding-8B). See [licensing and attribution](#license) below.
 
@@ -95,8 +95,8 @@ Download [Llama-3-EDDY-Qwen3-Embedding-8B from Hugging Face](https://huggingface
 | Property | Value |
 | --- | --- |
 | File | `eddy_qwen3-embedding-8b_4096.safetensors` |
-| Size | About 67 MB |
-| Architecture | Linear map; ridge regression, λ = 0.01 |
+| Size | About 134 MB |
+| Architecture | Residual MLP (linear skip + 4096 → 2048 → 4096 GELU); ridge init (λ = 0.02) + AdamW |
 | Input | Qwen3-Embedding-8B, 4096 dimensions, no instruction prefix |
 | Target | LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised, bf16 |
 | Supported ARDY checkpoint | ARDY-SOMA-RP-30FPS-Horizon60 |
@@ -109,18 +109,17 @@ We compare ARDY driven by EDDY against ARDY driven by bf16 LLM2Vec, using the sa
 
 | Evaluation | LLM2Vec | EDDY | Difference |
 | --- | --- | --- | --- |
-| 500 SEED validation prompts, 5 seeds, local Qwen | 79.1 ± 2.1 | 78.1 ± 1.0 | −1.0 ± 2.2 (paired) |
-| Same prompts, Qwen from OpenRouter | 79.1 ± 2.1 | 77.2 ± 1.6 | −1.9 ± 1.1 (paired) |
-| 500 joined multi-event validation prompts | 87.2 ± 1.4 | 84.9 ± 0.8 | −2.3 |
-| Kimodo benchmark, timeline single (earlier adapter) | 64.78 | 64.34 | −0.4 |
-| Kimodo benchmark, overview (earlier adapter) | 75.90 | 73.94 | −2.0 |
-| Kimodo benchmark, timeline multi (released adapter) | 77.19 | 73.38 | −3.8 |
+| 500 SEED validation prompts, 5 seeds, local Qwen (released adapter) | 79.1 ± 2.1 | 78.68 ± 1.88 | +0.60 ± 1.45 vs. 112k linear (`78.08`) |
+| 983 freely rewritten multi-event val prompts (released adapter) | 79.96 ± 0.98 | 77.68 ± 2.10 | −2.28 ± 1.62 (`+1.06` vs. 112k linear, 5/5) |
+| 500 SEED validation prompts, Qwen from OpenRouter (earlier linear) | 79.1 ± 2.1 | 77.2 ± 1.6 | −1.9 ± 1.1 (paired) |
+| 500 joined multi-event validation prompts (earlier linear) | 87.2 ± 1.4 | 84.9 ± 0.8 | −2.3 |
+| Kimodo benchmark, timeline single (earlier linear) | 64.78 | 64.34 | −0.4 |
+| Kimodo benchmark, overview (earlier linear) | 75.90 | 73.94 | −2.0 |
+| Kimodo benchmark, timeline multi (earlier 112k linear) | 77.19 | 73.38 | −3.8 |
 
-On SEED validation, the difference is within the observed seed variation. Benchmark scores are about 0 to 4 R@3 points lower, with the largest gap on multi-event prompts. The released adapter was not evaluated on the benchmark's overview or timeline-single cases.
+Compared against the earlier 112k linear adapter (`base`) across the same five diffusion seeds, the released residual MLP gains +0.60 R@3 and +1.68 R@1 on single-event SEED prompts and +1.06 R@3 across 5/5 seeds on freely rewritten multi-event validation prompts (FID 0.0382 vs. LLM2Vec 0.0304). On the earlier linear adapters, SEED validation is within the observed seed variation (`−1.0 ± 2.2` paired for local Qwen) and Kimodo benchmark scores are 0 to 4 R@3 points lower, with the largest gap on multi-event prompts. The released residual MLP has not yet been run on OpenRouter or the held-out Kimodo benchmark.
 
-The benchmark was run once with the earlier adapter. Timeline multi was evaluated again after the released adapter was selected; that second result was not used to make the selection.
-
-An end-to-end run on 45 prompts scored 94.2 ± 3.0 with EDDY and 95.1 ± 1.7 with LLM2Vec. A visual comparison found no clear preference between the two sets of motions.
+An end-to-end run on 45 prompts using an earlier linear adapter scored 94.2 ± 3.0 with EDDY and 95.1 ± 1.7 with LLM2Vec. A visual comparison found no clear preference between the two sets of motions.
 
 ## Limitations and performance
 
@@ -136,15 +135,15 @@ An end-to-end run on 45 prompts scored 94.2 ± 3.0 with EDDY and 95.1 ± 1.7 wit
 
 `eddy.py` provides the data preparation, embedding, training, and motion evaluation commands. Run `python eddy.py --help` for the command list. `test_eddy.py` is a synthetic end-to-end self-check; run `python test_eddy.py` after changes to `eddy.py` or `eddy_encoder.py`.
 
-Training data and embeddings are not included. The adapter was trained on HumanML3D captions, SEED labels, and joined multi-event texts, paired with Qwen3-Embedding-8B and bf16 LLM2Vec vectors. The [report](docs/report.md#3-data) describes the sources and grouped splits. Rebuilding the text pairs does not require gated BONES-SEED motions; running the motion benchmark does.
+Training data and embeddings are not included. The released residual MLP was trained on 131,922 paired captions (HumanML3D captions, SEED labels, joined multi-event texts, and 20,000 free rewrites of joined texts) paired with Qwen3-Embedding-8B and bf16 LLM2Vec vectors. The [report](docs/report.md#3-data) describes the core sources and grouped splits. Rebuilding the text pairs does not require gated BONES-SEED motions; running the motion benchmark does.
 
-With the prepared datasets, the released adapter is fit using:
+With the prepared 112k datasets, the earlier linear ridge baseline ($\lambda = 0.01$) is fit using:
 
 ```bash
 python eddy.py train --data data/full data/seed data/join --select seed --linear-only --init ridge --steps 0
 ```
 
-This fits ridge regression with λ = 0.01. SEED validation determines the selection.
+The released residual MLP starts from ridge initialization ($\lambda = 0.02$) and trains 20,000 AdamW steps with standardized MSE, ARDY-space L2, and ARDY-space centered cosine loss over the 132k pool.
 
 ## Citation
 

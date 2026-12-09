@@ -202,6 +202,9 @@ def main():
     assert feats.shape == (4, 1, 4096) and lengths == [1, 1, 1, 1]
     assert torch.count_nonzero(feats[1]) == 0 and torch.count_nonzero(feats[2]) == 0, "empty prompt must be zero"
     assert torch.equal(feats[0], feats[3]) and len(enc.cache) == 1
+    single_feats, single_lens = enc(t)
+    assert single_feats.shape == (1, 1, 4096) and single_lens == [1] and torch.equal(single_feats[0], feats[0])
+    assert enc.to(device="cpu", dtype=torch.float32) is enc and len(enc.cache) == 0
     assert enc.meta["model"] == "fake" and enc.meta["provider"] == "local"  # recorded, not checked
     try:
         eddy.EddyTextEncoder(lambda texts: np.zeros((len(texts), 1024)), out, device="cpu")([t])

@@ -127,7 +127,7 @@ def prepare(texts_dir, extra, out, seed, max_captions=None, ardy_prompts=None,
     for f in files:
         # HumanML3D: "M012345" is the left/right mirror of "012345". Same group, or the split leaks.
         group = f.stem.lstrip("M")
-        for line in f.read_text(errors="replace").splitlines():
+        for line in f.read_text(encoding="utf8", errors="replace").splitlines():
             add(line.split("#")[0], group)
         if max_captions and len(rows) >= max_captions:
             break
@@ -197,7 +197,8 @@ def reword_sources(captions, n, out, seed=0):
             break
     if len(picked) < n:
         print(f"WARNING only {len(picked)} validation groups, wanted {n}")
-    Path(out).write_text("".join(json.dumps({"source": r["text"], "rewordings": []}) + "\n" for r in picked))
+    Path(out).write_text("".join(json.dumps({"source": r["text"], "rewordings": []}) + "\n" for r in picked),
+                         encoding="utf8")
     print(f"{len(picked)} sources -> {out}")
 
 
@@ -641,9 +642,9 @@ def train(dirs, target, input_name, out, residual=True, init="random", lr=1e-3, 
     x, in_meta = d.load(input_name)
     Ws = load_embed_text(ardy_ckpt) if ardy_ckpt else {}
     val = d.view(select, "val").held
-    mu, sigma = y[d.train].mean(0), y[d.train].std(0) + 1e-6
-    z = (y - mu) / sigma
     tr = d.train[:limit] if limit else d.train
+    mu, sigma = y[tr].mean(0), y[tr].std(0) + 1e-6
+    z = (y - mu) / sigma
 
     model = build_model(x.shape[1], mu, sigma, residual, hidden, dropout).to(device)
     if init == "ridge":
@@ -1090,6 +1091,7 @@ def main(argv=None):
     s = sub.add_parser("motion-score", help="motion check, step 3 (.venv-kimodo): TMR R@3 and FID")
     s.add_argument("--prompts", default="runs/motion/prompts")
     s.add_argument("--runs", nargs="+", required=True, help="generated run folders; the first is the reference")
+    s.add_argument("--reference", help="reference run folder for FID (default: first in --runs)")
     s.add_argument("--out")
     s.add_argument("--device", default="cuda")
 
@@ -1127,7 +1129,7 @@ def main(argv=None):
     elif a.cmd == "motion-generate":
         motion_generate(a.prompts, a.vectors, a.seed, a.out, a.model, a.ardy_repo, a.batch)
     elif a.cmd == "motion-score":
-        motion_score(a.prompts, a.runs, out=a.out, device=a.device)
+        motion_score(a.prompts, a.runs, reference=a.reference, out=a.out, device=a.device)
 
 
 if __name__ == "__main__":

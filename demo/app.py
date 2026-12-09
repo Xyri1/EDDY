@@ -107,7 +107,7 @@ def test_connection(url, key, model):
     t = time.perf_counter()
     try:
         v = emb(["A person walks forward and waves with the right hand."])
-    except AssertionError as e:
+    except ValueError as e:
         return status("bad", "Wrong vector size", f"{esc(e)}. EDDY needs 4096. Use Qwen3-Embedding-8B at full size.")
     except Exception as e:
         return status("bad", "Connection failed", esc(str(e)[:300]))
